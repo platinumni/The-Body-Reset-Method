@@ -28,10 +28,11 @@ async function adminClient() {
   expect(r1.headers.get("Location")).toBe("/admin/login/enrol");
   const page = await (await c.get("/admin/login/enrol")).text();
   const secret = /name="secret" value="([A-Z2-7]+)"/.exec(page)![1]!;
-  const res = await c.post("/admin/login/enrol", { secret, code: await totpAt(secret, currentStep()) });
+  const enrolStep = currentStep();
+  const res = await c.post("/admin/login/enrol", { secret, code: await totpAt(secret, enrolStep) });
   expect(res.status).toBe(200);
   const codes = [...(await res.text()).matchAll(/<code>([a-f0-9]{5}-[a-f0-9]{5})<\/code>/g)].map((m) => m[1]!);
-  return { c, email, secret, codes };
+  return { c, email, secret, codes, enrolStep };
 }
 
 let admin: Awaited<ReturnType<typeof adminClient>>;
@@ -95,10 +96,11 @@ describe("admin login", () => {
     const c = new TestClient(adminEnv);
     await c.post("/admin/login", { email: admin.email, password: PW });
     expect(await (await c.get("/admin/login/verify")).text()).toContain("6-digit code");
-    // The enrolment code (current step) was already used: it must be refused.
-    const reused = await c.post("/admin/login/verify", { code: await totpAt(admin.secret, currentStep()) });
+    // The enrolment code was already used: it must be refused. (Use the exact step it was made for, not "now":
+    // the 30-second window can roll over between enrolment and here, which made this test fail on 2026-11-29.)
+    const reused = await c.post("/admin/login/verify", { code: await totpAt(admin.secret, admin.enrolStep) });
     expect(reused.status).toBe(401);
-    const next = await c.post("/admin/login/verify", { code: await totpAt(admin.secret, currentStep() + 1) });
+    const next = await c.post("/admin/login/verify", { code: await totpAt(admin.secret, admin.enrolStep + 1) });
     expect(next.headers.get("Location")).toBe("/admin");
     expect((await c.get("/admin")).status).toBe(200);
   });
